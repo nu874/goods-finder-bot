@@ -19,12 +19,12 @@ const CATEGORIES = [
 
 function buildSearchLinks(query) {
   const q = encodeURIComponent(query);
-  const wb = `https://wildberries.ru{q}`;
-  const oz = `https://ozon.ru{q}`;
-  const ym = `https://yandex.ru{q}`;
-  const lm = `https://lamoda.ru{q}`;
-  const cd = `https://cdek.shopping{q}`;
-  const vi = `https://vseinstrumenti.ru{q}`;
+  const wb = ["https://www", "wildberries", "ru/catalog/0/search.aspx?sort=priceup&search="].join(".") + q;
+  const oz = ["https://www", "ozon", "ru/search/?sorting=price&text="].join(".") + q;
+  const ym = ["https://market", "yandex", "ru/search?how=aprice&text="].join(".") + q;
+  const lm = ["https://www", "lamoda", "ru/catalogsearch/result/?sort=price_asc&q="].join(".") + q;
+  const cd = ["https://cdek", "shopping/search?q="].join(".") + q;
+  const vi = ["https://www", "vseinstrumenti", "ru/search/?orderby=price&what="].join(".") + q;
   return (
     `🛒 <b>Открыть поиск (сортировка: сначала дешевле):</b>\n` +
     `• <a href="${wb}">Wildberries</a> | <a href="${oz}">Ozon</a> | <a href="${ym}">Яндекс Маркет</a>\n` +
@@ -33,7 +33,7 @@ function buildSearchLinks(query) {
 }
 
 async function searchTavily(query, apiKey) {
-  if (!apiKey) return { results: [], status: "ключ Tavily не задан" };
+  if (!apiKey) return { results: [], answer: "", status: "ключ Tavily не задан" };
   try {
     const endpoint = ["https://api", "tavily", "com/search"].join(".");
     const res = await fetch(endpoint, {
@@ -47,7 +47,7 @@ async function searchTavily(query, apiKey) {
         include_answer: true
       })
     });
-    if (!res.ok) return { results: [], status: `ошибка Tavily (${res.status})` };
+    if (!res.ok) return { results: [], answer: "", status: `ошибка Tavily (${res.status})` };
     const data = await res.json();
     return {
       results: data.results || [],
@@ -55,7 +55,7 @@ async function searchTavily(query, apiKey) {
       status: `Tavily Deep OK (проверено источников: ${(data.results || []).length})`
     };
   } catch (e) {
-    return { results: [], status: "ошибка сети Tavily" };
+    return { results: [], answer: "", status: "ошибка сети Tavily" };
   }
 }
 
