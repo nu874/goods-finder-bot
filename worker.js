@@ -1,19 +1,19 @@
 const CATEGORIES = [
   {
     btn: "👕 Одежда и обувь",
-    prompt: "Пользователь ищет одежду или обувь. Порекомендуй проверенные модели/бренды, подскажи, где лучше заказать в РФ (Wildberries, Ozon, Lamoda) и через зарубежные площадки с доставкой СДЭК (CDEK.Shopping, Poizon, СДЭК Forward)."
+    query: "кроссовки куртки брендовая одежда купить цена wildberries ozon lamoda cdek shopping"
   },
   {
     btn: "📱 Электроника",
-    prompt: "Пользователь ищет электронику или гаджеты. Сравни актуальные варианты, назови на что обратить внимание и где выгоднее заказать (Ozon, Яндекс Маркет, AliExpress, CDEK.Shopping)."
+    query: "смартфоны наушники гаджеты купить цена ozon яндекс маркет cdek shopping"
   },
   {
     btn: "🛠 Инструменты и дом",
-    prompt: "Пользователь ищет инструменты или товары для дома. Подбери надёжные модели по соотношению цена/качество и подскажи площадки (ВсеИнструменты, Ozon, Wildberries, Яндекс Маркет)."
+    query: "аккумуляторный инструмент шуруповерт купить цена всеинструменты ozon wildberries"
   },
   {
     btn: "🌍 Зарубежный выкуп (СДЭК)",
-    prompt: "Объясни кратко и понятно, как сейчас заказать оригинальные товары из США, Европы, Китая или Турции с доставкой СДЭК (через витрину CDEK.Shopping или выкуп по ссылке через СДЭК Forward), какие сроки и нюансы с пошлиной."
+    query: "заказ товаров из за рубежа доставка СДЭК cdek shopping poizon условия цены"
   }
 ];
 
@@ -24,11 +24,11 @@ function buildSearchLinks(query) {
   const ym = `https://yandex.ru{q}`;
   const lm = `https://lamoda.ru{q}`;
   const cd = `https://cdek.shopping{q}`;
-  const al = `https://aliexpress.ru{q}`;
+  const vi = `https://vseinstrumenti.ru{q}`;
   return (
-    `🛒 <b>Быстрый поиск по площадкам:</b>\n` +
+    `🛒 <b>Открыть поиск (сортировка: сначала дешевле):</b>\n` +
     `• <a href="${wb}">Wildberries</a> | <a href="${oz}">Ozon</a> | <a href="${ym}">Яндекс Маркет</a>\n` +
-    `• <a href="${lm}">Lamoda</a> | <a href="${cd}">CDEK.Shopping</a> | <a href="${al}">AliExpress</a>`
+    `• <a href="${lm}">Lamoda</a> | <a href="${cd}">CDEK.Shopping</a> | <a href="${vi}">ВсеИнструменты</a>`
   );
 }
 
@@ -41,14 +41,19 @@ async function searchTavily(query, apiKey) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         api_key: apiKey,
-        query: `${query} купить цена отзывы wildberries ozon cdek shopping`,
-        search_depth: "basic",
-        max_results: 4
+        query: `${query} цена в рублях купить наличие wildberries ozon cdek shopping`,
+        search_depth: "advanced",
+        max_results: 8,
+        include_answer: true
       })
     });
     if (!res.ok) return { results: [], status: `ошибка Tavily (${res.status})` };
     const data = await res.json();
-    return { results: data.results || [], status: `Tavily OK (найдено: ${(data.results || []).length})` };
+    return {
+      results: data.results || [],
+      answer: data.answer || "",
+      status: `Tavily Deep OK (проверено источников: ${(data.results || []).length})`
+    };
   } catch (e) {
     return { results: [], status: "ошибка сети Tavily" };
   }
@@ -93,8 +98,9 @@ export default {
 
           if (queryLower === "/start" || queryLower === "привет" || queryLower === "меню") {
             replyText =
-              `👋 <b>Привет! Я ваш ИИ-помощник по поиску и доставке товаров.</b>\n\n` +
-              `Напишите любой запрос (например: <i>кроссовки New Balance 574</i>, <i>шуруповёрт Makita 18V</i> или <i>оригинальный парфюм из Европы СДЭКом</i>) — я подберу варианты через интернет, подскажу цены и дам прямые ссылки на маркетплейсы и зарубежный выкуп.`;
+              `🛍 <b>Поисковик товаров и цен (РФ + Зарубеж СДЭК)</b>\n\n` +
+              `Напишите точное название товара (например: <i>кроссовки New Balance 574</i>, <i>шуруповёрт Makita 18V</i> или <i>iPhone 16 128GB</i>).\n\n` +
+              `Я просканирую цены в сети, покажу конкретные варианты и дам прямые ссылки с сортировкой <b>«сначала дешевле»</b>.`;
           } else {
             await fetch(`https://${host}/bot${env.BOT_TOKEN}/sendChatAction`, {
               method: "POST",
@@ -103,54 +109,58 @@ export default {
             });
 
             const catMatch = CATEGORIES.find((c) => c.btn === rawText);
-            const searchQuery = catMatch ? `${rawText} популярные товары заказ доставка СДЭК` : rawText;
+            const searchQuery = catMatch ? catMatch.query : rawText;
 
             const tavily = await searchTavily(searchQuery, env.TAVILY_API_KEY);
             const webContext = tavily.results
-              .map((r, i) => `${i + 1}. ${r.title}: ${r.content} (${r.url})`)
-              .join("\n");
+              .map((r, i) => `[${i + 1}] Заголовок: ${r.title}\nТекст: ${r.content}\nСсылка: ${r.url}`)
+              .join("\n\n");
 
             let aiAnswer = "";
             if (env.AI) {
               try {
                 const systemPrompt =
-                  `Ты — эксперт по выгодному шопингу в РФ и заказу товаров из-за рубежа с доставкой СДЭК. ` +
-                  `Отвечай чётко, по делу, на русском языке, без лишней воды. Используй только простой текст и списки с тире (не используй символы < > и сложную разметку). ` +
-                  `Учитывай российские маркетплейсы (Wildberries, Ozon, Яндекс Маркет, Lamoda, ВсеИнструменты) и зарубежные площадки с доставкой СДЭК (CDEK.Shopping, Poizon, СДЭК Forward).`;
+                  `Ты — поисковый робот-витрина товаров. ЗАПРЕЩЕНО писать длинные вступления, общие советы и воду. ` +
+                  `Выдай СТРОГО компактный список (от 3 до 5 пунктов) на основе найденных данных из интернета в формате:\n` +
+                  `1. Название товара / модели — Цена (если найдена в тексте, иначе "цена по ссылке") — Магазин (WB, Ozon, CDEK.Shopping и т.д.)\n` +
+                  `В конце добавь 1 короткую строку: где сейчас дешевле всего (в РФ или под заказ СДЭКом из-за рубежа). ` +
+                  `Не используй символы < и >.`;
 
-                const userPrompt = catMatch
-                  ? `${catMatch.prompt}\n\nСвежие данные из поиска:\n${webContext}`
-                  : `Запрос покупателя: "${rawText}".\nПодбери конкретные рекомендации, примерный порядок цен, на что обратить внимание и где лучше заказать (в РФ или из-за рубежа через СДЭК).\n\nСвежие данные из поиска:\n${webContext}`;
+                const userPrompt =
+                  `Запрос: "${rawText}".\n` +
+                  `Краткая сводка поиска: ${tavily.answer}\n\n` +
+                  `Найденные страницы:\n${webContext}`;
 
                 const aiRes = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
                   messages: [
                     { role: "system", content: systemPrompt },
                     { role: "user", content: userPrompt }
                   ],
-                  max_tokens: 900
+                  max_tokens: 650
                 });
                 aiAnswer = (aiRes.response || "").replace(/</g, "«").replace(/>/g, "»");
               } catch (e) {
-                aiAnswer = "Не удалось получить развёрнутый ответ от ИИ, но ссылки на актуальные предложения собраны ниже.";
+                aiAnswer = "Не удалось обработать список через ИИ, прямые ссылки на карточки ниже.";
               }
             } else {
-              aiAnswer = "ИИ-модуль Cloudflare (AI) ещё не привязан в настройках Worker, но поиск по площадкам уже работает.";
+              aiAnswer = "Модуль ИИ (AI) не подключен.";
             }
 
             const sourcesBlock =
               tavily.results.length > 0
-                ? `\n\n🌐 <b>Найдено в сети:</b>\n` +
+                ? `\n\n🔗 <b>Прямые ссылки на найденные карточки и разделы:</b>\n` +
                   tavily.results
-                    .slice(0, 3)
-                    .map((r) => `• <a href="${r.url}">${r.title.slice(0, 55)}...</a>`)
+                    .slice(0, 5)
+                    .map((r, idx) => `${idx + 1}. <a href="${r.url}">${r.title.slice(0, 60)}</a>`)
                     .join("\n")
                 : "";
 
             replyText =
-              `${aiAnswer}\n\n` +
-              `🔎 <i>Статус поиска: ${tavily.status}</i>` +
+              `📦 <b>Результаты по запросу «${rawText}»:</b>\n\n` +
+              `${aiAnswer}` +
               `${sourcesBlock}\n\n` +
-              `${catMatch ? "" : buildSearchLinks(rawText)}`;
+              `${catMatch ? "" : buildSearchLinks(rawText)}\n\n` +
+              `🔎 <i>${tavily.status}</i>`;
           }
 
           await fetch(`https://${host}/bot${env.BOT_TOKEN}/sendMessage`, {
