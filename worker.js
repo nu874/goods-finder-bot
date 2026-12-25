@@ -16,46 +16,29 @@ function buildSearchLinks(query) {
   return `🛒 <b>Открыть поиск (сначала дешевле):</b>\n• <a href="${wb}">Wildberries</a> | <a href="${oz}">Ozon</a> | <a href="${ym}">Яндекс Маркет</a>\n• <a href="${lm}">Lamoda</a> | <a href="${cd}">CDEK.Shopping</a> | <a href="${vi}">ВсеИнструменты</a>`;
 }
 
-function arrayBufferToBase64(buffer) {
-  let binary = "";
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-async function recognizePhoto(photoArray, botToken, aiBinding, userCaption) {
+async function recognizePhotoFast(photoArray, botToken, aiBinding, userCaption) {
   if (!aiBinding || !photoArray || !photoArray.length) return { query: null, err: "нет фото" };
   try {
-    const fileId = photoArray[Math.min(photoArray.length - 1, 2)].file_id;
+    const fileId = photoArray[Math.min(photoArray.length - 1, 1)].file_id;
     const tgHost = ["api", "telegram", "org"].join(".");
     const info = await (await fetch(`https://${tgHost}/bot${botToken}/getFile?file_id=${fileId}`)).json();
-    if (!info.ok) return { query: null, err: "ошибка загрузки файла из TG" };
+    if (!info.ok) return { query: null, err: "ошибка загрузки из TG" };
     const imgBuf = await (await fetch(`https://${tgHost}/file/bot${botToken}/${info.result.file_path}`)).arrayBuffer();
-    const base64 = arrayBufferToBase64(imgBuf);
-    const prompt = `Look at the main clothing item or product in the center of this photo (ignore phone UI, buttons, frames). Describe it concisely in Russian as a Russian online store search query (item type, gender, exact colors, pattern, material, fit). ${userCaption ? `User note: ${userCaption}.` : ""} Output ONLY the Russian search query, no quotes.`;
-
-    const runVision = async () => await aiBinding.run("@cf/meta/llama-3.2-11b-vision-instruct", {
-      messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${base64}` } }] }],
-      max_tokens: 120
+    const llava = await aiBinding.run("@cf/llava-hf/llava-1.5-7b-hf", {
+      image: [...new Uint8Array(imgBuf)],
+      prompt: "Describe ONLY the main clothing item or product in the center of the photo (type, gender, exact colors, pattern, fit) in 12 words. Ignore phone screen borders.",
+      max_tokens: 60
     });
-
-    let res;
-    try {
-      res = await runVision();
-    } catch (e) {
-      if (String(e).toLowerCase().includes("agree")) {
-        await aiBinding.run("@cf/meta/llama-3.2-11b-vision-instruct", { prompt: "agree" });
-        res = await runVision();
-      } else {
-        const llava = await aiBinding.run("@cf/llava-hf/llava-1.5-7b-hf", { image: [...new Uint8Array(imgBuf)], prompt: "Describe the main product or clothing item in the center (colors, pattern, type, style) in 10 words.", max_tokens: 60 });
-        const tr = await aiBinding.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { messages: [{ role: "user", content: `Переведи описание товара в точный поисковый запрос для Wildberries/Ozon на русском (только сам запрос): ${llava.description || ""}` }], max_tokens: 60 });
-        res = { response: tr.response };
-      }
-    }
-    const clean = (res.response || "").trim().replace(/["«»\n]/g, " ");
-    return clean ? { query: clean, err: null } : { query: null, err: "пустой ответ зрения" };
+    const desc = (llava.description || "").trim();
+    if (!desc) return { query: null, err: "пустой ответ зрения" };
+    const tr = await aiBinding.run("@cf/meta/llama-3.1-8b-instruct-fast", {
+      messages: [{ role: "user", content: `Переведи описание товара в точный короткий поисковый запрос на русском для Wildberries и Ozon (4-7 слов, без кавычек и пояснений): "${desc}". ${userCaption ? `Учти: ${userCaption}` : ""}` }],
+      max_tokens: 50
+    });
+    const clean = (tr.response || "").trim().replace(/["«»\n.]/g, " ").replace(/\s+/g, " ");
+    return clean ? { query: clean, err: null } : { query: desc, err: null };
   } catch (e) {
-    return { query: null, err: String(e).slice(0, 80) };
+    return { query: null, err: String(e).slice(0, 70) };
   }
 }
 
@@ -69,7 +52,7 @@ async function searchTavilyMulti(query, apiKey) {
       body: JSON.stringify({
         api_key: apiKey,
         query: `${query} купить цена руб`,
-        search_depth: "advanced",
+        search_depth: "basic",
         max_results: 4,
         include_domains: domains
       })
@@ -83,8 +66,7 @@ async function searchTavilyMulti(query, apiKey) {
       runSearch(["wildberries.ru", "ozon.ru"]),
       runSearch(["lamoda.ru", "market.yandex.ru", "cdek.shopping", "vseinstrumenti.ru"])
     ]);
-    const combined = [...r1, ...r2];
-    return { results: combined, status: `Tavily Multi OK (WB/Ozon: ${r1.length}, Lamoda/YM/CDEK: ${r2.length})` };
+    return { results: [...r1, ...r2], status: `Tavily Multi OK (WB/Ozon: ${r1.length}, Lamoda/YM/CDEK: ${r2.length})` };
   } catch (e) {
     return { results: [], status: "ошибка сети Tavily" };
   }
@@ -92,7 +74,6 @@ async function searchTavilyMulti(query, apiKey) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
     const host = ["api", "telegram", "org"].join(".");
     if (request.method === "POST") {
       try {
@@ -109,7 +90,7 @@ export default {
             let effectiveQuery = rawText;
             let photoNote = "";
             if (msg.photo) {
-              const vis = await recognizePhoto(msg.photo, env.BOT_TOKEN, env.AI, rawText);
+              const vis = await recognizePhotoFast(msg.photo, env.BOT_TOKEN, env.AI, rawText);
               if (vis.query) {
                 effectiveQuery = vis.query;
                 photoNote = `📸 <b>Распознано по фото:</b> <i>${vis.query}</i>\n\n`;
@@ -124,8 +105,8 @@ export default {
             let aiAnswer = "";
             if (env.AI) {
               try {
-                const sys = `Ты — эксперт по онлайн-шопингу в России (2026 год). Отвечай чётко, без воды, без символов < и >.\nСтруктура:\n1. О товаре: краткое описание, материалы/особенности.\n2. Найдено на площадках (укажи 3–5 вариантов с ценами в рублях с РАЗНЫХ площадок: Wildberries, Ozon, Lamoda, Яндекс Маркет, CDEK.Shopping).\n3. Вердикт: где выгоднее заказать.`;
-                const aiRes = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Запрос: "${effectiveQuery}".\n\nНайденные страницы:\n${webContext}` }], max_tokens: 900 });
+                const sys = `Ты — эксперт по онлайн-шопингу в России (2026 год). Отвечай чётко, без воды, без символов < и >.\nСтруктура:\n1. О товаре: краткое описание, материалы/особенности.\n2. Найдено на площадках (3–5 вариантов с ценами в рублях с РАЗНЫХ площадок: Wildberries, Ozon, Lamoda, Яндекс Маркет, CDEK.Shopping).\n3. Вердикт: где выгоднее заказать.`;
+                const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Запрос: "${effectiveQuery}".\n\nНайденные страницы:\n${webContext}` }], max_tokens: 750 });
                 aiAnswer = (aiRes.response || "").replace(/</g, "«").replace(/>/g, "»");
               } catch (e) { aiAnswer = "Актуальные предложения и ссылки для сравнения собраны ниже."; }
             }
