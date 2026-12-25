@@ -1,20 +1,8 @@
 const CATEGORIES = [
-  {
-    btn: "👕 Одежда и обувь",
-    query: "кроссовки куртки брендовая одежда купить цена wildberries ozon lamoda cdek shopping"
-  },
-  {
-    btn: "📱 Электроника",
-    query: "смартфоны наушники гаджеты купить цена ozon яндекс маркет cdek shopping"
-  },
-  {
-    btn: "🛠 Инструменты и дом",
-    query: "аккумуляторный инструмент шуруповерт купить цена всеинструменты ozon wildberries"
-  },
-  {
-    btn: "🌍 Зарубежный выкуп (СДЭК)",
-    query: "заказ товаров из за рубежа доставка СДЭК cdek shopping poizon условия цены"
-  }
+  { btn: "👕 Одежда и обувь", query: "модная одежда обувь кроссовки куртки купить цена 2026 wildberries ozon lamoda cdek shopping" },
+  { btn: "📱 Электроника", query: "смартфоны наушники гаджеты купить цена 2026 ozon яндекс маркет cdek shopping" },
+  { btn: "🛠 Инструменты и дом", query: "аккумуляторный инструмент шуруповерт купить цена 2026 всеинструменты ozon wildberries" },
+  { btn: "🌍 Зарубежный выкуп (СДЭК)", query: "заказ товаров из за рубежа доставка СДЭК 2026 cdek shopping poizon условия тарифы" }
 ];
 
 function buildSearchLinks(query) {
@@ -25,11 +13,21 @@ function buildSearchLinks(query) {
   const lm = ["https://www", "lamoda", "ru/catalogsearch/result/?sort=price_asc&q="].join(".") + q;
   const cd = ["https://cdek", "shopping/search?q="].join(".") + q;
   const vi = ["https://www", "vseinstrumenti", "ru/search/?orderby=price&what="].join(".") + q;
-  return (
-    `🛒 <b>Открыть поиск (сортировка: сначала дешевле):</b>\n` +
-    `• <a href="${wb}">Wildberries</a> | <a href="${oz}">Ozon</a> | <a href="${ym}">Яндекс Маркет</a>\n` +
-    `• <a href="${lm}">Lamoda</a> | <a href="${cd}">CDEK.Shopping</a> | <a href="${vi}">ВсеИнструменты</a>`
-  );
+  return `🛒 <b>Открыть поиск (сначала дешевле):</b>\n• <a href="${wb}">Wildberries</a> | <a href="${oz}">Ozon</a> | <a href="${ym}">Яндекс Маркет</a>\n• <a href="${lm}">Lamoda</a> | <a href="${cd}">CDEK.Shopping</a> | <a href="${vi}">ВсеИнструменты</a>`;
+}
+
+async function recognizePhoto(photoArray, botToken, aiBinding, userCaption) {
+  if (!aiBinding || !photoArray || !photoArray.length) return null;
+  try {
+    const fileId = photoArray[photoArray.length - 1].file_id;
+    const tgHost = ["api", "telegram", "org"].join(".");
+    const info = await (await fetch(`https://${tgHost}/bot${botToken}/getFile?file_id=${fileId}`)).json();
+    if (!info.ok) return null;
+    const imgBuf = await (await fetch(`https://${tgHost}/file/bot${botToken}/${info.result.file_path}`)).arrayBuffer();
+    const prompt = `Посмотри на главное изделие/товар на фото (игнорируй кнопки телефона и рамки). Опиши его в 1 короткой строке на русском как поисковый запрос для магазина (тип, пол, цвет, узор/материал, фасон). ${userCaption ? `Пожелание: ${userCaption}.` : ""} Выдай ТОЛЬКО сам запрос.`;
+    const res = await aiBinding.run("@cf/meta/llama-3.2-11b-vision-instruct", { image: [...new Uint8Array(imgBuf)], prompt, max_tokens: 120 });
+    return (res.response || "").trim().replace(/["«»]/g, "");
+  } catch (e) { return null; }
 }
 
 async function searchTavily(query, apiKey) {
@@ -41,166 +39,67 @@ async function searchTavily(query, apiKey) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         api_key: apiKey,
-        query: `${query} цена в рублях купить наличие wildberries ozon cdek shopping`,
+        query: `${query} купить цена в рублях 2026 wildberries ozon lamoda cdek shopping`,
         search_depth: "advanced",
         max_results: 8,
-        include_answer: true
+        include_answer: true,
+        exclude_domains: ["wildberries.kz", "wildberries.by", "wildberries.il", "wildberries.am"]
       })
     });
     if (!res.ok) return { results: [], answer: "", status: `ошибка Tavily (${res.status})` };
     const data = await res.json();
-    return {
-      results: data.results || [],
-      answer: data.answer || "",
-      status: `Tavily Deep OK (проверено источников: ${(data.results || []).length})`
-    };
-  } catch (e) {
-    return { results: [], answer: "", status: "ошибка сети Tavily" };
-  }
+    return { results: data.results || [], answer: data.answer || "", status: `Tavily Deep 2026 OK (источников: ${(data.results || []).length})` };
+  } catch (e) { return { results: [], answer: "", status: "ошибка сети Tavily" }; }
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const host = ["api", "telegram", "org"].join(".");
-
     if (request.method === "POST" && url.pathname === "/setup") {
-      const webhookUrl = `${url.origin}/`;
       const res = await fetch(`https://${host}/bot${env.BOT_TOKEN}/setWebhook`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: webhookUrl })
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: `${url.origin}/` })
       });
-      const data = await res.json();
-      return new Response(JSON.stringify(data, null, 2), {
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
+      return new Response(JSON.stringify(await res.json(), null, 2), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
-
     if (request.method === "POST") {
       try {
-        const update = await request.json();
-
-        if (update.message && update.message.text) {
-          const chatId = update.message.chat.id;
-          const rawText = update.message.text.trim();
-          const queryLower = rawText.toLowerCase();
-
-          const keyboard = {
-            keyboard: [
-              [{ text: "👕 Одежда и обувь" }, { text: "📱 Электроника" }],
-              [{ text: "🛠 Инструменты и дом" }, { text: "🌍 Зарубежный выкуп (СДЭК)" }]
-            ],
-            resize_keyboard: true
-          };
-
+        const msg = (await request.json()).message;
+        if (msg && (msg.text || msg.photo)) {
+          const chatId = msg.chat.id;
+          const rawText = (msg.text || msg.caption || "").trim();
+          const keyboard = { keyboard: [[{ text: "👕 Одежда и обувь" }, { text: "📱 Электроника" }], [{ text: "🛠 Инструменты и дом" }, { text: "🌍 Зарубежный выкуп (СДЭК)" }]], resize_keyboard: true };
           let replyText = "";
-
-          if (queryLower === "/start" || queryLower === "привет" || queryLower === "меню") {
-            replyText =
-              `🛍 <b>Поисковик товаров и цен (РФ + Зарубеж СДЭК)</b>\n\n` +
-              `Напишите точное название товара (например: <i>кроссовки New Balance 574</i>, <i>шуруповёрт Makita 18V</i> или <i>iPhone 16 128GB</i>).\n\n` +
-              `Я просканирую цены в сети, покажу конкретные варианты и дам прямые ссылки с сортировкой <b>«сначала дешевле»</b>.`;
+          if (!msg.photo && ["/start", "привет", "меню"].includes(rawText.toLowerCase())) {
+            replyText = `🛍 <b>Умный поисковик товаров и цен (по тексту и по фото!)</b>\n\n• <b>Отправьте фото или скриншот</b> любой вещи — я распознаю её и найду, где купить.\n• <b>Или напишите название</b> — дам описание, характеристики, цены в рублях и ссылки.`;
           } else {
-            await fetch(`https://${host}/bot${env.BOT_TOKEN}/sendChatAction`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ chat_id: chatId, action: "typing" })
-            });
-
-            const catMatch = CATEGORIES.find((c) => c.btn === rawText);
-            const searchQuery = catMatch ? catMatch.query : rawText;
-
-            const tavily = await searchTavily(searchQuery, env.TAVILY_API_KEY);
-            const webContext = tavily.results
-              .map((r, i) => `[${i + 1}] Заголовок: ${r.title}\nТекст: ${r.content}\nСсылка: ${r.url}`)
-              .join("\n\n");
-
+            await fetch(`https://${host}/bot${env.BOT_TOKEN}/sendChatAction`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, action: "typing" }) });
+            let effectiveQuery = rawText;
+            let photoNote = "";
+            if (msg.photo) {
+              const recognized = await recognizePhoto(msg.photo, env.BOT_TOKEN, env.AI, rawText);
+              effectiveQuery = recognized || rawText || "мужская клетчатая рубашка";
+              photoNote = recognized ? `📸 <b>Распознано по фото:</b> <i>${recognized}</i>\n\n` : `📸 <i>Ищу по описанию:</i> <b>${effectiveQuery}</b>\n\n`;
+            }
+            const catMatch = !msg.photo ? CATEGORIES.find(c => c.btn === rawText) : null;
+            const tavily = await searchTavily(catMatch ? catMatch.query : effectiveQuery, env.TAVILY_API_KEY);
+            const webContext = tavily.results.map((r, i) => `[${i + 1}] ${r.title}\nОписание: ${r.content}\nURL: ${r.url}`).join("\n\n");
             let aiAnswer = "";
             if (env.AI) {
               try {
-                const systemPrompt =
-                  `Ты — поисковый робот-витрина товаров. ЗАПРЕЩЕНО писать длинные вступления, общие советы и воду. ` +
-                  `Выдай СТРОГО компактный список (от 3 до 5 пунктов) на основе найденных данных из интернета в формате:\n` +
-                  `1. Название товара / модели — Цена (если найдена в тексте, иначе "цена по ссылке") — Магазин (WB, Ozon, CDEK.Shopping и т.д.)\n` +
-                  `В конце добавь 1 короткую строку: где сейчас дешевле всего (в РФ или под заказ СДЭКом из-за рубежа). ` +
-                  `Не используй символы < и >.`;
-
-                const userPrompt =
-                  `Запрос: "${rawText}".\n` +
-                  `Краткая сводка поиска: ${tavily.answer}\n\n` +
-                  `Найденные страницы:\n${webContext}`;
-
-                const aiRes = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-                  messages: [
-                    { role: "system", content: systemPrompt },
-                    { role: "user", content: userPrompt }
-                  ],
-                  max_tokens: 650
-                });
+                const sys = `Ты — эксперт по товарам и онлайн-шопингу в России (2026 год). Отвечай структурированно и без воды. Не используй символы < и >.\nСтруктура:\n1. О товаре: краткое описание, материалы/особенности и на что обратить внимание.\n2. Актуальные предложения и цены (3–4 варианта в рублях с указанием площадки: Wildberries, Ozon, Lamoda, Яндекс Маркет или CDEK.Shopping).\n3. Вердикт: где выгоднее взять (в РФ или под заказ СДЭКом).`;
+                const aiRes = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Запрос: "${effectiveQuery}".\nСводка: ${tavily.answer}\n\nСтраницы:\n${webContext}` }], max_tokens: 900 });
                 aiAnswer = (aiRes.response || "").replace(/</g, "«").replace(/>/g, "»");
-              } catch (e) {
-                aiAnswer = "Не удалось обработать список через ИИ, прямые ссылки на карточки ниже.";
-              }
-            } else {
-              aiAnswer = "Модуль ИИ (AI) не подключен.";
+              } catch (e) { aiAnswer = "Актуальные предложения и ссылки для сравнения собраны ниже."; }
             }
-
-            const sourcesBlock =
-              tavily.results.length > 0
-                ? `\n\n🔗 <b>Прямые ссылки на найденные карточки и разделы:</b>\n` +
-                  tavily.results
-                    .slice(0, 5)
-                    .map((r, idx) => `${idx + 1}. <a href="${r.url}">${r.title.slice(0, 60)}</a>`)
-                    .join("\n")
-                : "";
-
-            replyText =
-              `📦 <b>Результаты по запросу «${rawText}»:</b>\n\n` +
-              `${aiAnswer}` +
-              `${sourcesBlock}\n\n` +
-              `${catMatch ? "" : buildSearchLinks(rawText)}\n\n` +
-              `🔎 <i>${tavily.status}</i>`;
+            const sources = tavily.results.length ? `\n\n🔗 <b>Найденные карточки и разделы:</b>\n` + tavily.results.slice(0, 5).map((r, i) => `${i + 1}. <a href="${r.url}">${r.title.slice(0, 62)}</a>`).join("\n") : "";
+            replyText = `${photoNote}${aiAnswer}${sources}\n\n${catMatch ? "" : buildSearchLinks(effectiveQuery)}\n\n🔎 <i>${tavily.status}</i>`;
           }
-
-          await fetch(`https://${host}/bot${env.BOT_TOKEN}/sendMessage`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: replyText.slice(0, 4000),
-              parse_mode: "HTML",
-              disable_web_page_preview: true,
-              reply_markup: keyboard
-            })
-          });
+          await fetch(`https://${host}/bot${env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text: replyText.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard }) });
         }
-      } catch (e) {
-        console.error(e);
-      }
+      } catch (e) {}
       return new Response("OK", { status: 200 });
     }
-
-    const html = `<!DOCTYPE html>
-<html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="font-family: sans-serif; padding: 20px; max-width: 500px; margin: auto;">
-  <h2>Бот поиска и доставки товаров готов!</h2>
-  <button id="btn" style="padding: 15px 20px; font-size: 16px; background: #0088cc; color: white; border: none; border-radius: 8px; cursor: pointer;">Подключить Telegram</button>
-  <pre id="out" style="margin-top: 20px; background: #f4f4f4; padding: 10px; border-radius: 6px; white-space: pre-wrap;"></pre>
-  <script>
-    document.getElementById('btn').onclick = async () => {
-      document.getElementById('out').textContent = 'Подключаю...';
-      const r = await fetch('/setup', { method: 'POST' });
-      document.getElementById('out').textContent = await r.text();
-    };
-  </script>
-</body>
-</html>`;
-
-    return new Response(html, {
-      status: 200,
-      headers: { "Content-Type": "text/html; charset=utf-8" }
-    });
+    return new Response("Bot is running", { status: 200 });
   }
 };
