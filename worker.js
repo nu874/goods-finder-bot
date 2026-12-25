@@ -21,30 +21,18 @@ function links(q) {
   return `🛒 <b>Поиск «${q}» в Великом Новгороде (сначала дешевле):</b>\n• <a href="${w}">Wildberries</a> | <a href="${o}">Ozon</a> | <a href="${y}">Яндекс Маркет</a>\n• <a href="${d}">DNS</a> | <a href="${ct}">Ситилинк</a> | <a href="${mv}">М.Видео</a>\n• <a href="${l}">Lamoda</a> | <a href="${sm}">Спортмастер</a> | <a href="${c}">CDEK.Shopping</a>\n• <a href="${v}">ВсеИнструменты</a> | <a href="${pt}">Петрович</a>`;
 }
 
-async function norm(txt, ai) {
-  if (!ai) return txt;
-  try {
-    const r = await ai.run("@cf/meta/llama-3.1-8b-instruct-fast", {
-      messages: [{ role: "system", content: "Исправь опечатки в брендах/моделях ('onex book'->'ONYX BOOX') и убери слова 'найти', 'купить', 'где', 'цена', 'подскажи'. Верни ТОЛЬКО чистое название товара (2-6 слов) без кавычек и точек." }, { role: "user", content: txt }],
-      max_tokens: 40
-    });
-    const c = (r.response || "").trim().replace(/["«».\n]/g, " ").replace(/\s+/g, " ");
-    return c.length >= 2 ? c : txt;
-  } catch (e) { return txt; }
-}
-
 async function vision(photos, tok, ai, cap) {
   if (!ai || !photos || !photos.length) return null;
   try {
-    const fid = photos[Math.min(photos.length - 1, 1)].file_id;
+    const fid = photos[0].file_id;
     const h = ["api", "telegram", "org"].join(".");
     const inf = await (await fetch(`https://${h}/bot${tok}/getFile?file_id=${fid}`)).json();
     if (!inf.ok) return null;
     const buf = await (await fetch(`https://${h}/file/bot${tok}/${inf.result.file_path}`)).arrayBuffer();
-    const ll = await ai.run("@cf/llava-hf/llava-1.5-7b-hf", { image: [...new Uint8Array(buf)], prompt: "Describe ONLY the main product or clothing item in the center (type, gender, colors, pattern, fit, brand) in 12 words.", max_tokens: 60 });
+    const ll = await ai.run("@cf/llava-hf/llava-1.5-7b-hf", { image: [...new Uint8Array(buf)], prompt: "Main product or clothing item in center (type, gender, colors, pattern, fit) in 10 words.", max_tokens: 45 });
     const desc = (ll.description || "").trim();
     if (!desc) return null;
-    const tr = await ai.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "user", content: `Переведи в точный короткий поисковый запрос для магазина на русском (4-7 слов, без кавычек): "${desc}". ${cap ? `Текст: ${cap}` : ""}` }], max_tokens: 50 });
+    const tr = await ai.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "user", content: `Переведи в короткий поисковый запрос для магазина на русском (3-6 слов): "${desc}". ${cap || ""}` }], max_tokens: 35 });
     return (tr.response || "").trim().replace(/["«»\n.]/g, " ").replace(/\s+/g, " ") || desc;
   } catch (e) { return null; }
 }
@@ -52,14 +40,21 @@ async function vision(photos, tok, ai, cap) {
 async function searchRu(q, key) {
   if (!key) return { res: [], st: "нет ключа Tavily" };
   const ep = ["https://api", "tavily", "com/search"].join(".");
-  const run = async (dom) => {
-    const r = await fetch(ep, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: key, query: `"${q}" купить цена руб Россия`, search_depth: "basic", max_results: 4, include_domains: dom, exclude_domains: ["wildberries.kz", "wildberries.by", "wildberries.il", "wildberries.am", "ozon.kz", "ozon.by"] }) });
-    if (!r.ok) return [];
-    return ((await r.json()).results || []).filter(x => !x.url.includes(".kz/") && !x.url.includes(".by/") && !x.url.includes(".il/"));
-  };
   try {
-    const [a, b] = await Promise.all([run(["wildberries.ru", "ozon.ru"]), run(["market.yandex.ru", "lamoda.ru", "cdek.shopping", "dns-shop.ru", "citilink.ru", "mvideo.ru", "sportmaster.ru", "vseinstrumenti.ru", "petrovich.ru"])]);
-    return { res: [...a, ...b], st: `Tavily РФ OK (WB/Ozon: ${a.length}, Сети/Маркет/CDEK: ${b.length})` };
+    const r = await fetch(ep, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: key,
+        query: `${q} купить цена в рублях Россия`,
+        search_depth: "basic",
+        max_results: 6,
+        exclude_domains: ["wildberries.kz", "wildberries.by", "wildberries.il", "wildberries.am", "ozon.kz", "ozon.by"]
+      })
+    });
+    if (!r.ok) return { res: [], st: `ошибка Tavily (${r.status})` };
+    const items = ((await r.json()).results || []).filter(x => !x.url.includes(".kz/") && !x.url.includes(".by/") && !x.url.includes(".il/"));
+    return { res: items, st: `Tavily РФ OK (найдено: ${items.length})` };
   } catch (e) { return { res: [], st: "ошибка сети Tavily" }; }
 }
 
@@ -78,22 +73,20 @@ export default {
           }
           await fetch(`https://${h}/bot${env.BOT_TOKEN}/sendChatAction`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, action: "typing" }) });
           const isCat = !msg.photo && CATS[raw];
-          let q = raw, note = "";
+          let q = raw.replace(/\b(найти|купить|где|цена|подскажи|покажи)\b/gi, "").replace(/\s+/g, " ").trim() || raw;
+          let note = "";
           if (msg.photo) {
-            const v = await vision(msg.photo, env.BOT_TOKEN, env.AI, raw);
-            q = v || await norm(raw || "одежда", env.AI);
+            const v = await vision(msg.photo, env.BOT_TOKEN, env.AI, q);
+            q = v || q || "одежда";
             note = v ? `📸 <b>Распознано по фото:</b> <i>${v}</i>\n\n` : `⚠️ <i>Ищу по тексту:</i> <b>${q}</b>\n\n`;
-          } else if (!isCat) {
-            q = await norm(raw, env.AI);
-            if (q.toLowerCase() !== raw.toLowerCase()) note = `🔎 <b>Уточнённый запрос:</b> <i>${q}</i>\n\n`;
           }
           const tv = await searchRu(isCat ? CATS[raw] : q, env.TAVILY_API_KEY);
           const ctx = tv.res.map((r, i) => `[${i + 1}] ${r.title}\n${r.content}\n${r.url}`).join("\n\n");
           let ans = "";
           if (env.AI) {
             try {
-              const sys = isCat ? "Ты — эксперт по шопингу в РФ и доставке СДЭК (2026). Кратко расскажи об актуальных предложениях, ценах и заказе через CDEK.Shopping / Poizon (лимит 200 евро). Без < и >." : "Ты — эксперт по шопингу в РФ (2026). Без воды, без < и >.\n1. О товаре: краткое описание и характеристики.\n2. Цены и площадки: варианты в рублях из найденного (если цены нет в тексте — предложи открыть карточку ниже).\n3. Вердикт: где выгоднее взять.";
-              const ar = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Товар: "${q}".\n\nСтраницы РФ:\n${ctx}` }], max_tokens: 700 });
+              const sys = isCat ? "Ты — эксперт по шопингу в РФ и доставке СДЭК (2026). Кратко расскажи об актуальных предложениях, ценах и заказе через CDEK.Shopping / Poizon (лимит 200 евро). Без < и >." : "Ты — эксперт по шопингу в РФ (2026). Если в запросе пользователя есть опечатка в бренде или названии (например 'шуропеверт' или 'onex book'), мысленно исправь её. Отвечай чётко, без воды, без < и >.\n1. О товаре: краткое описание и характеристики.\n2. Цены и площадки: варианты в рублях из найденного (если цены нет — предложи открыть карточку по ссылке ниже).\n3. Вердикт: где выгоднее взять.";
+              const ar = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Запрос: "${q}".\n\nСтраницы РФ:\n${ctx}` }], max_tokens: 600 });
               ans = (ar.response || "").replace(/</g, "«").replace(/>/g, "»").slice(0, 1800);
             } catch (e) { ans = "Ссылки для перехода в магазины собраны ниже."; }
           }
