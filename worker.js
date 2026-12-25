@@ -7,18 +7,18 @@ const CATS = {
 
 function links(q) {
   const e = encodeURIComponent(q);
-  const w = ["https://www", "wildberries", "ru/catalog/0/search.aspx?sort=priceup&search="].join(".") + e;
-  const o = ["https://www", "ozon", "ru/search/?sorting=price&text="].join(".") + e;
-  const y = ["https://market", "yandex", "ru/search?how=aprice&text="].join(".") + e;
-  const l = ["https://www", "lamoda", "ru/catalogsearch/result/?sort=price_asc&q="].join(".") + e;
+  const w = ["https://www", "wildberries", "ru/catalog/0/search.aspx?search="].join(".") + e;
+  const o = ["https://www", "ozon", "ru/search/?text="].join(".") + e;
+  const y = ["https://market", "yandex", "ru/search?text="].join(".") + e;
+  const l = ["https://www", "lamoda", "ru/catalogsearch/result/?q="].join(".") + e;
   const sm = ["https://www", "sportmaster", "ru/catalog/product/search.do?text="].join(".") + e;
   const c = ["https://cdek", "shopping/search?q="].join(".") + e;
   const d = ["https://www", "dns-shop", "ru/search/?q="].join(".") + e;
   const ct = ["https://www", "citilink", "ru/search/?text="].join(".") + e;
   const mv = ["https://www", "mvideo", "ru/product-list-page?q="].join(".") + e;
-  const v = ["https://www", "vseinstrumenti", "ru/search/?orderby=price&what="].join(".") + e;
+  const v = ["https://www", "vseinstrumenti", "ru/search/?what="].join(".") + e;
   const pt = ["https://velikiy-novgorod", "petrovich", "ru/search/?q="].join(".") + e;
-  return `🛒 <b>Поиск «${q}» в Великом Новгороде (сначала дешевле):</b>\n• <a href="${w}">Wildberries</a> | <a href="${o}">Ozon</a> | <a href="${y}">Яндекс Маркет</a>\n• <a href="${d}">DNS</a> | <a href="${ct}">Ситилинк</a> | <a href="${mv}">М.Видео</a>\n• <a href="${l}">Lamoda</a> | <a href="${sm}">Спортмастер</a> | <a href="${c}">CDEK.Shopping</a>\n• <a href="${v}">ВсеИнструменты</a> | <a href="${pt}">Петрович</a>`;
+  return `🛒 <b>Искать «${q}» в магазинах Великого Новгорода:</b>\n• <a href="${w}">Wildberries</a> | <a href="${o}">Ozon</a> | <a href="${y}">Яндекс Маркет</a>\n• <a href="${d}">DNS</a> | <a href="${ct}">Ситилинк</a> | <a href="${mv}">М.Видео</a>\n• <a href="${l}">Lamoda</a> | <a href="${sm}">Спортмастер</a> | <a href="${c}">CDEK.Shopping</a>\n• <a href="${v}">ВсеИнструменты</a> | <a href="${pt}">Петрович</a>`;
 }
 
 async function vision(photos, tok, ai, cap) {
@@ -40,21 +40,16 @@ async function vision(photos, tok, ai, cap) {
 async function searchRu(q, key) {
   if (!key) return { res: [], st: "нет ключа Tavily" };
   const ep = ["https://api", "tavily", "com/search"].join(".");
+  const doms = ["wildberries.ru", "ozon.ru", "market.yandex.ru", "dns-shop.ru", "citilink.ru", "mvideo.ru", "lamoda.ru", "sportmaster.ru", "vseinstrumenti.ru", "petrovich.ru", "cdek.shopping"];
   try {
     const r = await fetch(ep, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        api_key: key,
-        query: `${q} купить цена в рублях Россия`,
-        search_depth: "basic",
-        max_results: 6,
-        exclude_domains: ["wildberries.kz", "wildberries.by", "wildberries.il", "wildberries.am", "ozon.kz", "ozon.by"]
-      })
+      body: JSON.stringify({ api_key: key, query: `${q} купить цена руб`, search_depth: "basic", max_results: 6, include_domains: doms })
     });
     if (!r.ok) return { res: [], st: `ошибка Tavily (${r.status})` };
-    const items = ((await r.json()).results || []).filter(x => !x.url.includes(".kz/") && !x.url.includes(".by/") && !x.url.includes(".il/"));
-    return { res: items, st: `Tavily РФ OK (найдено: ${items.length})` };
+    const items = (await r.json()).results || [];
+    return { res: items, st: `Найдено карточек в РФ: ${items.length}` };
   } catch (e) { return { res: [], st: "ошибка сети Tavily" }; }
 }
 
@@ -68,7 +63,7 @@ export default {
           const cid = msg.chat.id, raw = (msg.text || msg.caption || "").trim();
           const kb = { keyboard: [[{ text: "👕 Одежда и обувь" }, { text: "📱 Электроника" }], [{ text: "🛠 Инструменты и дом" }, { text: "🌍 Зарубежный выкуп (СДЭК)" }]], resize_keyboard: true };
           if (!msg.photo && ["/start", "привет", "меню"].includes(raw.toLowerCase())) {
-            await fetch(`https://${h}/bot${env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, text: "🛍 <b>Умный поисковик товаров и цен (Великий Новгород + РФ + СДЭК)</b>\n\n• <b>Напишите товар</b> (исправлю опечатки, опишу и дам прямые ссылки на магазины города).\n• <b>Отправьте фото или пост</b> — распознаю вещь и найду её.", parse_mode: "HTML", reply_markup: kb }) });
+            await fetch(`https://${h}/bot${env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, text: "🛍 <b>Поиск товаров и цен (Великий Новгород + РФ + СДЭК)</b>\n\nНапишите точное название товара (например: <i>шуруповёрт Makita 18V</i> или <i>книга ONYX BOOX Васко да Гама 5</i>) либо отправьте фото.", parse_mode: "HTML", reply_markup: kb }) });
             return new Response("OK");
           }
           await fetch(`https://${h}/bot${env.BOT_TOKEN}/sendChatAction`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, action: "typing" }) });
@@ -78,19 +73,21 @@ export default {
           if (msg.photo) {
             const v = await vision(msg.photo, env.BOT_TOKEN, env.AI, q);
             q = v || q || "одежда";
-            note = v ? `📸 <b>Распознано по фото:</b> <i>${v}</i>\n\n` : `⚠️ <i>Ищу по тексту:</i> <b>${q}</b>\n\n`;
+            note = v ? `📸 <b>По фото:</b> <i>${v}</i>\n\n` : "";
           }
           const tv = await searchRu(isCat ? CATS[raw] : q, env.TAVILY_API_KEY);
-          const ctx = tv.res.map((r, i) => `[${i + 1}] ${r.title}\n${r.content}\n${r.url}`).join("\n\n");
+          const ctx = tv.res.map((r, i) => `[${i + 1}] ${r.title} | ${r.content} | ${r.url}`).join("\n");
           let ans = "";
           if (env.AI) {
             try {
-              const sys = isCat ? "Ты — эксперт по шопингу в РФ и доставке СДЭК (2026). Кратко расскажи об актуальных предложениях, ценах и заказе через CDEK.Shopping / Poizon (лимит 200 евро). Без < и >." : "Ты — эксперт по шопингу в РФ (2026). Если в запросе пользователя есть опечатка в бренде или названии (например 'шуропеверт' или 'onex book'), мысленно исправь её. Отвечай чётко, без воды, без < и >.\n1. О товаре: краткое описание и характеристики.\n2. Цены и площадки: варианты в рублях из найденного (если цены нет — предложи открыть карточку по ссылке ниже).\n3. Вердикт: где выгоднее взять.";
-              const ar = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Запрос: "${q}".\n\nСтраницы РФ:\n${ctx}` }], max_tokens: 600 });
-              ans = (ar.response || "").replace(/</g, "«").replace(/>/g, "»").slice(0, 1800);
-            } catch (e) { ans = "Ссылки для перехода в магазины собраны ниже."; }
+              const sys = isCat
+                ? "Ты — помощник по покупкам в РФ и доставке СДЭК. Кратко и по делу подскажи актуальные условия и лимит 200 евро для зарубежного заказа через CDEK.Shopping / Poizon. Без воды, без < и >."
+                : "Ты — строгий поисковик цен в российских магазинах (только рубли РФ!). ЗАПРЕЩЕНО объяснять, что такое этот товар и зачем он нужен. ЗАПРЕЩЕНО упоминать Украину, Казахстан, Узбекистан, гривны, тенге и сумы. Исправь опечатку в названии если есть и выдай ТОЛЬКО 3–5 коротких строк с конкретными вариантами/моделями и ценами в рублях из найденного текста (если точной цены в тексте нет — напиши 1 строку: 'Актуальные цены и наличие смотрите по прямым ссылкам ниже'). Без < и >.";
+              const ar = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { messages: [{ role: "system", content: sys }, { role: "user", content: `Запрос: "${q}".\n\nДанные с российских сайтов:\n${ctx}` }], max_tokens: 400 });
+              ans = (ar.response || "").replace(/</g, "«").replace(/>/g, "»").slice(0, 1200);
+            } catch (e) { ans = "Актуальные цены и наличие смотрите по ссылкам ниже."; }
           }
-          const src = tv.res.length ? `\n\n🔗 <b>Найденные страницы в РФ:</b>\n` + tv.res.slice(0, 5).map((r, i) => `${i + 1}. <a href="${r.url}">${r.title.slice(0, 55)}</a>`).join("\n") : "";
+          const src = tv.res.length ? `\n\n🔗 <b>Найденные карточки:</b>\n` + tv.res.slice(0, 5).map((r, i) => `${i + 1}. <a href="${r.url}">${r.title.slice(0, 55)}</a>`).join("\n") : "";
           const out = `${note}${ans}${isCat ? "" : "\n\n" + links(q)}${src}\n\n🔎 <i>${tv.st}</i>`;
           await fetch(`https://${h}/bot${env.BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: cid, text: out.slice(0, 4050), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: kb }) });
         }
